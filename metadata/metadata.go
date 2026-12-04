@@ -319,8 +319,8 @@ func verifySignature(key *Key, publicKey crypto.PublicKey, payload, sig []byte) 
 	// Reference: https://theupdateframework.github.io/specification/latest/#file-formats-keys
 	var verifier signature.Verifier
 	var err error
-	if key.Type == KeyTypeRSASSA_PSS_SHA256 {
-		// Load a verifier for rsa
+	if key.Type == KeyTypeRSA && key.Scheme == KeySchemeRSASSA_PSS_SHA256 {
+		// Load a verifier for rsa-pss
 		publicKeyRSAPSS, ok := publicKey.(*rsa.PublicKey)
 		if !ok {
 			return false, &ErrType{Msg: "failed to convert public key to RSA PSS key"}

@@ -36,24 +36,28 @@ import (
 )
 
 const (
-	KeyTypeEd25519                = "ed25519"
-	KeyTypeECDSA_SHA2_P256_COMPAT = "ecdsa-sha2-nistp256"
-	KeyTypeECDSA_SHA2_P256        = "ecdsa"
-	KeyTypeRSASSA_PSS_SHA256      = "rsa"
-	KeyTypeMLDSA                  = "ml-dsa"
-	KeySchemeEd25519              = "ed25519"
-	KeySchemeECDSA_SHA2_P256      = "ecdsa-sha2-nistp256"
-	KeySchemeECDSA_SHA2_P384      = "ecdsa-sha2-nistp384"
-	KeySchemeRSASSA_PSS_SHA256    = "rsassa-pss-sha256"
-	KeySchemeMLDSA44              = "ml-dsa-44/1"
-	KeySchemeMLDSA65              = "ml-dsa-65/1"
-	KeySchemeMLDSA87              = "ml-dsa-87/1"
+	KeyTypeEd25519 = "ed25519"
+	KeyTypeECDSA   = "ecdsa"
+	KeyTypeRSA     = "rsa"
+	KeyTypeMLDSA   = "ml-dsa"
+
+	KeyTypeECDSA_SHA2_P256_COMPAT = "ecdsa-sha2-nistp256" // Deprecated: Migrate to [KeyTypeECDSA].
+	KeyTypeECDSA_SHA2_P256        = KeyTypeECDSA          // Deprecated: Use [KeyTypeECDSA].
+	KeyTypeRSASSA_PSS_SHA256      = KeyTypeRSA            // Deprecated: Use [KeyTypeRSA].
+
+	KeySchemeEd25519           = "ed25519"
+	KeySchemeECDSA_SHA2_P256   = "ecdsa-sha2-nistp256"
+	KeySchemeECDSA_SHA2_P384   = "ecdsa-sha2-nistp384"
+	KeySchemeRSASSA_PSS_SHA256 = "rsassa-pss-sha256"
+	KeySchemeMLDSA44           = "ml-dsa-44/1"
+	KeySchemeMLDSA65           = "ml-dsa-65/1"
+	KeySchemeMLDSA87           = "ml-dsa-87/1"
 )
 
 // ToPublicKey generate crypto.PublicKey from metadata type Key
 func (k *Key) ToPublicKey() (crypto.PublicKey, error) {
 	switch k.Type {
-	case KeyTypeRSASSA_PSS_SHA256:
+	case KeyTypeRSA:
 		publicKey, err := cryptoutils.UnmarshalPEMToPublicKey([]byte(k.Value.PublicKey))
 		if err != nil {
 			return nil, err
@@ -67,7 +71,7 @@ func (k *Key) ToPublicKey() (crypto.PublicKey, error) {
 			return nil, err
 		}
 		return rsaKey, nil
-	case KeyTypeECDSA_SHA2_P256, KeyTypeECDSA_SHA2_P256_COMPAT: // handle "ecdsa" too as python-tuf/sslib keys are using it for keytype instead of https://theupdateframework.github.io/specification/latest/index.html#keytype-ecdsa-sha2-nistp256
+	case KeyTypeECDSA, KeyTypeECDSA_SHA2_P256_COMPAT: // handle "ecdsa-sha2-nistp256" too for backwards compatibility
 		publicKey, err := cryptoutils.UnmarshalPEMToPublicKey([]byte(k.Value.PublicKey))
 		if err != nil {
 			return nil, err
@@ -151,7 +155,7 @@ func KeyFromPublicKey(k crypto.PublicKey) (*Key, error) {
 	key := &Key{}
 	switch k := k.(type) {
 	case *rsa.PublicKey:
-		key.Type = KeyTypeRSASSA_PSS_SHA256
+		key.Type = KeyTypeRSA
 		key.Scheme = KeySchemeRSASSA_PSS_SHA256
 		pemKey, err := cryptoutils.MarshalPublicKeyToPEM(k)
 		if err != nil {
@@ -163,7 +167,7 @@ func KeyFromPublicKey(k crypto.PublicKey) (*Key, error) {
 		if err != nil {
 			return nil, err
 		}
-		key.Type = KeyTypeECDSA_SHA2_P256
+		key.Type = KeyTypeECDSA
 		key.Scheme = scheme
 		pemKey, err := cryptoutils.MarshalPublicKeyToPEM(k)
 		if err != nil {
