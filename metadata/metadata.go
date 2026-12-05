@@ -245,7 +245,7 @@ func (meta *Metadata[T]) Sign(signer signature.Signer) (*Signature, error) {
 		return nil, err
 	}
 
-	payloadToSign, err := preparePayload(key, payload)
+	payloadToSign, err := preparePayload(key, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -347,18 +347,25 @@ func verifySignature(key *Key, publicKey crypto.PublicKey, payload, sig []byte) 
 }
 
 // preparePayload returns the payload to sign or verify, applying protocol
-// pre-hashing and domain separation if required by the key type (e.g. TAP 21 for ML-DSA).
-func preparePayload(key *Key, payload []byte) ([]byte, error) {
+// pre-hashing and domain separation if required by the key type (e.g. TAP 21
+// for ML-DSA).
+func preparePayload(key *Key, payload io.Reader) (io.Reader, error) {
 	if key.Type != KeyTypeMLDSA {
 		return payload, nil
 	}
+	// Convert the payload to the format defined in TAP-21.
 	version, err := extractMLDSAVersion(key.Scheme)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	h := sha512.Sum512(payload)
-	prefix := []byte{'t', 'u', 'f', version}
-	return append(prefix, h[:]...), nil
+	hasher := sha512.New()
+	if _, err := io.Copy(hasher, payload); err != nil {
+		return false, fmt.Errorf("hash signed payload for ML-DSAv%d: %w", version, err)
+	}
+	payloadHash := hasher.Sum(nil)
+	// "tuf" || byte(version) || hash(payload)
+	mldsaPayload := append([]byte{'t', 'u', 'f', version}, payloadHash...)
+	return bytes.NewReader(mldsaPayload), nil
 }
 
 // VerifyDelegate verifies that delegatedMetadata is signed with the required
