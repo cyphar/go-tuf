@@ -19,9 +19,7 @@ package metadata
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/hmac"
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
@@ -245,23 +243,20 @@ func (meta *Metadata[T]) Sign(signer signature.Signer) (*Signature, error) {
 		return nil, err
 	}
 
-	payloadToSign, err := preparePayload(key, bytes.NewReader(payload))
+	payloadToSign, err := prepareSignaturePayload(key, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
+	defer payloadToSign.Close()
 
 	// sign the Signed part
-	sb, err := signer.SignMessage(bytes.NewReader(payloadToSign))
+	sb, err := signer.SignMessage(payloadToSign)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", &ErrUnsignedMetadata{Msg: "problem signing metadata"}, err)
 	}
 	// make sure the signature verifies for the key derived above, i.e. the
 	// signer uses the algorithm that the key type and scheme declare
-	publicKey, err := key.ToPublicKey()
-	if err != nil {
-		return nil, err
-	}
-	verified, err := verifySignature(key, publicKey, payload, sb)
+	verified, err := verifySignature(key, payload, sb)
 	if err != nil {
 		return nil, err
 	}
@@ -299,73 +294,25 @@ func (meta *Metadata[T]) Sign(signer signature.Signer) (*Signature, error) {
 // verifySignature reports whether sig is a signature by key over payload, the
 // canonical JSON of the signed part. publicKey is the result of
 // key.ToPublicKey(). It returns false and no error if the signature does not
-// verify, and an error if the key cannot be used for verification.
-func verifySignature(key *Key, publicKey crypto.PublicKey, payload, sig []byte) (bool, error) {
-	// use corresponding hash function for key type
-	hashFunc := crypto.Hash(0)
-	if key.Type != KeyTypeEd25519 && key.Type != KeyTypeMLDSA {
-		switch key.Scheme {
-		case KeySchemeECDSA_SHA2_P256:
-			hashFunc = crypto.SHA256
-		case KeySchemeECDSA_SHA2_P384:
-			hashFunc = crypto.SHA384
-		default:
-			hashFunc = crypto.SHA256
-		}
-	}
-	// load a verifier based on that key
-	// handle RSA PSS scheme separately as the LoadVerifier function doesn't identify it correctly
-	// Note we should support RSA PSS, not RSA PKCS1v15 (which is what LoadVerifier would return)
-	// Reference: https://theupdateframework.github.io/specification/latest/#file-formats-keys
-	var verifier signature.Verifier
-	var err error
-	if key.Type == KeyTypeRSA && key.Scheme == KeySchemeRSASSA_PSS_SHA256 {
-		// Load a verifier for rsa-pss
-		publicKeyRSAPSS, ok := publicKey.(*rsa.PublicKey)
-		if !ok {
-			return false, &ErrType{Msg: "failed to convert public key to RSA PSS key"}
-		}
-		verifier, err = signature.LoadRSAPSSVerifier(publicKeyRSAPSS, hashFunc, &rsa.PSSOptions{Hash: crypto.SHA256})
-	} else {
-		// Load a verifier for ed25519, ecdsa, and ml-dsa
-		verifier, err = signature.LoadVerifier(publicKey, hashFunc)
-	}
-	if err != nil {
-		return false, err
-	}
-
-	payloadToVerify, err := preparePayload(key, payload)
-	if err != nil {
-		return false, err
-	}
-
-	// verify if the signature for that payload corresponds to the given key
-	if err := verifier.VerifySignature(bytes.NewReader(sig), bytes.NewReader(payloadToVerify)); err != nil {
+// verify or uses an unknown signature scheme, and an error if the key cannot
+// be used for verification.
+func verifySignature(key *Key, payload, sig []byte) (bool, error) {
+	verifyFn, known := getSignatureVerifier(key.toKeySchemeID())
+	if !known {
+		log.Info("Unsupported key type and scheme for signature verification",
+			"keytype", key.Type, "scheme", key.Scheme)
+		// If the scheme is unsupported, treat it as an invalid signature to
+		// let VerifyDelegate continue checking other signatures. If there are
+		// enough to reach the threshold we should accept the data. Returning a
+		// hard error here would make it impossible to
 		return false, nil
 	}
-	return true, nil
-}
-
-// preparePayload returns the payload to sign or verify, applying protocol
-// pre-hashing and domain separation if required by the key type (e.g. TAP 21
-// for ML-DSA).
-func preparePayload(key *Key, payload io.Reader) (io.Reader, error) {
-	if key.Type != KeyTypeMLDSA {
-		return payload, nil
-	}
-	// Convert the payload to the format defined in TAP-21.
-	version, err := extractMLDSAVersion(key.Scheme)
+	sigPayload, err := prepareSignaturePayload(key, bytes.NewReader(payload))
 	if err != nil {
 		return false, err
 	}
-	hasher := sha512.New()
-	if _, err := io.Copy(hasher, payload); err != nil {
-		return false, fmt.Errorf("hash signed payload for ML-DSAv%d: %w", version, err)
-	}
-	payloadHash := hasher.Sum(nil)
-	// "tuf" || byte(version) || hash(payload)
-	mldsaPayload := append([]byte{'t', 'u', 'f', version}, payloadHash...)
-	return bytes.NewReader(mldsaPayload), nil
+	defer sigPayload.Close()
+	return verifyFn(key, sigPayload, sig)
 }
 
 // VerifyDelegate verifies that delegatedMetadata is signed with the required
@@ -511,7 +458,7 @@ func (meta *Metadata[T]) VerifyDelegate(delegatedRole string, delegatedMetadata 
 		fingerprint := hex.EncodeToString(pubFingerprint[:])
 
 		// verify if the signature for that payload corresponds to the given key
-		verified, err := verifySignature(key, publicKey, payload, sign.Signature)
+		verified, err := verifySignature(key, payload, sign.Signature)
 		if err != nil {
 			return err
 		}

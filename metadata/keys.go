@@ -28,8 +28,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/secure-systems-lab/go-securesystemslib/cjson"
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
@@ -234,18 +232,4 @@ func (k *Key) ID() (string, error) {
 		k.id = hex.EncodeToString(digest[:])
 	}
 	return k.id, nil
-}
-
-// extractMLDSAVersion extracts the version byte from a TUF ML-DSA scheme.
-// e.g. "ml-dsa-44/1" -> 1
-func extractMLDSAVersion(scheme string) (byte, error) {
-	parts := strings.Split(scheme, "/")
-	if len(parts) != 2 || !strings.HasPrefix(parts[0], "ml-dsa-") {
-		return 0, fmt.Errorf("invalid ML-DSA scheme format: %s", scheme)
-	}
-	v, err := strconv.Atoi(parts[1])
-	if err != nil || v < 1 || v > 255 {
-		return 0, fmt.Errorf("invalid ML-DSA version in scheme: %s", scheme)
-	}
-	return byte(v), nil
 }

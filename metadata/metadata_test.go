@@ -1829,10 +1829,13 @@ func TestVerifyDelegateDuplicatePublicKeyMLDSA(t *testing.T) {
 	signer, err := signature.LoadSignerVerifier(priv, crypto.Hash(0))
 	assert.NoError(t, err)
 
-	payloadToSign, err := preparePayload(keyA, payload)
+	payloadRdr := bytes.NewReader(payload)
+
+	payloadToSign, err := prepareSignaturePayload(keyA, payloadRdr)
 	assert.NoError(t, err)
-	sigBytes, err := signer.SignMessage(bytes.NewReader(payloadToSign))
+	sigBytes, err := signer.SignMessage(payloadToSign)
 	assert.NoError(t, err)
+	assert.NoError(t, payloadToSign.Close())
 
 	assertDuplicatePublicKeyCountsOnce(t, keyA, keyB, targets, sigBytes)
 }
